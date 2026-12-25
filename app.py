@@ -1,3 +1,5 @@
+import hashlib
+import importlib
 import os
 import torch
 
@@ -11,14 +13,12 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 
-from src.language_detector import LocalLanguageDetector
-from src.comment_fetcher import (
-    DEMO_PRESETS,
-    fetch_comments_from_url,
-    parse_pasted_comments,
-    parse_uploaded_csv,
-)
-from src.analyzer import CommentAnalyticsPipeline
+import src.config as _config_mod
+import src.language_detector as _detector_mod
+import src.translator as _translator_mod
+import src.sentiment as _sentiment_mod
+import src.comment_fetcher as _fetcher_mod
+import src.analyzer as _analyzer_mod
 
 
 st.set_page_config(
@@ -27,10 +27,49 @@ st.set_page_config(
     layout="wide",
 )
 
+_WATCHED_ASSETS = (
+    "src/config.py",
+    "src/language_detector.py",
+    "src/translator.py",
+    "src/sentiment.py",
+    "src/comment_fetcher.py",
+    "src/analyzer.py",
+    "Language Detection/transformer/saved_models/combined_labels.json",
+    "Language Detection/transformer/saved_models/combined_weights.pt",
+)
+
+
+def _compute_asset_signature() -> str:
+    """Hash local source files & model weights so code/weight updates auto-invalidate caches."""
+    base = os.path.dirname(os.path.abspath(__file__))
+    h = hashlib.sha1()
+    for rel in _WATCHED_ASSETS:
+        p = os.path.join(base, rel)
+        h.update(rel.encode("utf-8"))
+        try:
+            with open(p, "rb") as f:
+                if rel.endswith((".py", ".json")):
+                    h.update(f.read().replace(b"\r\n", b"\n"))
+                else:
+                    while True:
+                        chunk = f.read(65536)
+                        if not chunk:
+                            break
+                        h.update(chunk)
+        except OSError:
+            h.update(b"missing")
+    return h.hexdigest()
+
 
 @st.cache_resource
-def load_detector() -> LocalLanguageDetector:
-    return LocalLanguageDetector()
+def load_detector(version_sig: str):
+    """Reload submodules when tracked assets change and cache the active Transformer detector."""
+    for mod in (_config_mod, _detector_mod, _translator_mod, _sentiment_mod, _fetcher_mod, _analyzer_mod):
+        importlib.reload(mod)
+    return _detector_mod.LocalLanguageDetector()
+
+
+ASSET_SIG = _compute_asset_signature()
 
 
 def format_lang_counts(lang_counts: dict[str, int], total: int) -> str:
@@ -94,8 +133,8 @@ with st.sidebar:
         ),
     )
     st.divider()
-    detector = load_detector()
-    st.success(f"Local Transformer loaded on `{detector.device}` ({len(detector.id2label)} languages)")
+    detector = load_detector(ASSET_SIG)
+    st.success(f"Local Transformer loaded on `{detector.device}` ({len(detector.id2label)} languages · build `{ASSET_SIG[:7]}`)")
     st.info(
         "Live comment fetching works out-of-the-box for **YouTube**. "
         "Instagram, Facebook, LinkedIn, and X/Twitter often block unauthenticated scraping — "
@@ -117,7 +156,7 @@ with tab_url:
     )
     if st.button("Fetch & Analyze URL Comments", type="primary", key="btn_url"):
         with st.spinner("Fetching comments..."):
-            fetch_res = fetch_comments_from_url(url_input, max_comments=max_comments)
+            fetch_res = _fetcher_mod.fetch_comments_from_url(url_input, max_comments=max_comments)
         if fetch_res.status == "ok":
             st.success(fetch_res.message)
             comments_to_analyze = fetch_res.comments
@@ -134,7 +173,7 @@ with tab_paste:
         placeholder="ami bhalo achi. tumi bhalo acho?\nThis video is super helpful!\nबहुत बढ़िया वीडियो है",
     )
     if st.button("Analyze Pasted Comments", type="primary", key="btn_paste"):
-        comments_to_analyze = parse_pasted_comments(pasted_text)
+        comments_to_analyze = _fetcher_mod.parse_pasted_comments(pasted_text)
         if not comments_to_analyze:
             st.warning("Please paste at least one non-empty comment.")
         else:
@@ -147,22 +186,22 @@ with tab_csv:
         if uploaded is None:
             st.warning("Please upload a CSV file first.")
         else:
-            comments_to_analyze = parse_uploaded_csv(uploaded.getvalue(), column_name=col_name.strip() or None)
+            comments_to_analyze = _fetcher_mod.parse_uploaded_csv(uploaded.getvalue(), column_name=col_name.strip() or None)
             if not comments_to_analyze:
                 st.warning("No comments found in the uploaded CSV.")
             else:
                 run_clicked = True
 
 with tab_demo:
-    preset_name = st.selectbox("Choose a sample multilingual comment set", options=list(DEMO_PRESETS.keys()))
-    st.code("\n".join(DEMO_PRESETS[preset_name]), language="text")
+    preset_name = st.selectbox("Choose a sample multilingual comment set", options=list(_fetcher_mod.DEMO_PRESETS.keys()))
+    st.code("\n".join(_fetcher_mod.DEMO_PRESETS[preset_name]), language="text")
     if st.button("Run Analysis on Demo Comments", type="primary", key="btn_demo"):
-        comments_to_analyze = parse_pasted_comments("\n".join(DEMO_PRESETS[preset_name]), source_label="Demo")
+        comments_to_analyze = _fetcher_mod.parse_pasted_comments("\n".join(_fetcher_mod.DEMO_PRESETS[preset_name]), source_label="Demo")
         run_clicked = True
 
 # Run pipeline
 if run_clicked and comments_to_analyze:
-    pipeline = CommentAnalyticsPipeline(
+    pipeline = _analyzer_mod.CommentAnalyticsPipeline(
         detector=detector,
         translation_backend=trans_choice,
         sentiment_backend=sent_choice,
