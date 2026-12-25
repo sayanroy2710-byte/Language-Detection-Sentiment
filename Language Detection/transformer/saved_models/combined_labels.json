@@ -58,5 +58,7 @@
     "55": "Vietnamese",
     "56": "Yoruba"
   },
-  "max_len": 192
+  "max_len": 144,
+  "max_hash_len": 128,
+  "hash_buckets": 24576
 }
