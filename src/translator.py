@@ -1,8 +1,8 @@
 """Per-language translation router with mention cleanup, Romanized-to-native recovery, and online/Opus-MT backends."""
 
 from dataclasses import dataclass
-from functools import lru_cache
 import re
+import threading
 import time
 import unicodedata
 import requests
@@ -52,15 +52,28 @@ class LanguageTranslator:
     def __init__(self, backend: str = "online", timeout: int = 10):
         self.backend = backend
         self.timeout = timeout
-        self.session = requests.Session()
-        self.session.headers.update({"User-Agent": "Mozilla/5.0"})
+        self._thread_local = threading.local()
+        self._cache_lock = threading.Lock()
+        self._itc_cache: dict[tuple[str, str], str] = {}
+        self._gtx_cache: dict[tuple[str, str], str] = {}
         self._opus_pipelines: dict[str, object] = {}
 
-    @lru_cache(maxsize=2048)
+    def _get_session(self) -> requests.Session:
+        sess = getattr(self._thread_local, "session", None)
+        if sess is None:
+            sess = requests.Session()
+            sess.headers.update({"User-Agent": "Mozilla/5.0"})
+            self._thread_local.session = sess
+        return sess
+
     def _transliterate_roman_to_native(self, text: str, itc_code: str) -> str:
         """Convert Romanized non-Latin text (e.g. 'ami bhalo achi') into native script via Input Tools."""
+        key = (text[:500], itc_code)
+        with self._cache_lock:
+            if key in self._itc_cache:
+                return self._itc_cache[key]
         try:
-            resp = self.session.get(
+            resp = self._get_session().get(
                 "https://inputtools.google.com/request",
                 params={
                     "text": text[:500],
@@ -79,22 +92,31 @@ class LanguageTranslator:
                     converted = " ".join(seg[1][0] for seg in data[1] if seg and len(seg) > 1 and seg[1])
                     converted = re.sub(r"\s+([.,?!;:])", r"\1", converted).strip()
                     if converted:
+                        with self._cache_lock:
+                            self._itc_cache[key] = converted
                         return converted
         except Exception:
             pass
         return text
 
-    @lru_cache(maxsize=2048)
     def _gtx_translate(self, text: str, src_iso: str) -> str | None:
+        key = (text[:2000], src_iso)
+        with self._cache_lock:
+            if key in self._gtx_cache:
+                return self._gtx_cache[key]
         try:
-            resp = self.session.get(
+            resp = self._get_session().get(
                 "https://translate.googleapis.com/translate_a/single",
                 params={"client": "gtx", "sl": src_iso, "tl": "en", "dt": "t", "q": text[:2000]},
                 timeout=self.timeout,
             )
             if resp.status_code == 200:
                 chunks = resp.json()[0]
-                return "".join(c[0] for c in chunks if c and c[0]).strip()
+                out = "".join(c[0] for c in chunks if c and c[0]).strip()
+                if out:
+                    with self._cache_lock:
+                        self._gtx_cache[key] = out
+                    return out
         except Exception:
             pass
         return None

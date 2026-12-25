@@ -57,7 +57,23 @@ st.caption(
 # Sidebar configuration
 with st.sidebar:
     st.header("Pipeline Settings")
-    max_comments = st.slider("Max comments to fetch (URL)", min_value=5, max_value=200, value=30, step=5)
+    fetch_all = st.checkbox("Fetch all available comments", value=True)
+    if fetch_all:
+        max_comments = st.slider(
+            "Safety cap for massive viral videos",
+            min_value=200,
+            max_value=5000,
+            value=1500,
+            step=100,
+        )
+    else:
+        max_comments = st.slider(
+            "Max comments to fetch (URL)",
+            min_value=10,
+            max_value=1000,
+            value=200,
+            step=10,
+        )
 
     trans_choice = st.selectbox(
         "Translation Model Backend",

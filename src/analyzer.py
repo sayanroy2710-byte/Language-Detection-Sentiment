@@ -1,6 +1,7 @@
 """End-to-end Comment Language Detection + Per-Language Translation + Sentiment Analytics Pipeline."""
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 import pandas as pd
 
@@ -51,9 +52,29 @@ class CommentAnalyticsPipeline:
         raw_texts = [c["text"] for c in normalized]
         detections = self.detector.detect_batch(raw_texts)
 
+        # Translate concurrently in online mode (keeps order intact, ~8x faster on 150+ comments)
+        translations = [None] * total
+        if self.translator.backend == "online" and total > 4:
+            done_count = 0
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                future_map = {
+                    pool.submit(self.translator.translate, comment["text"], lang): idx
+                    for idx, (comment, (lang, _)) in enumerate(zip(normalized, detections))
+                }
+                for fut in as_completed(future_map):
+                    idx = future_map[fut]
+                    translations[idx] = fut.result()
+                    done_count += 1
+                    if progress_callback:
+                        progress_callback(done_count / total)
+        else:
+            for idx, (comment, (lang, _)) in enumerate(zip(normalized, detections)):
+                translations[idx] = self.translator.translate(comment["text"], lang)
+                if progress_callback:
+                    progress_callback((idx + 1) / total)
+
         rows = []
-        for idx, (comment, (lang, lang_conf)) in enumerate(zip(normalized, detections)):
-            tr = self.translator.translate(comment["text"], lang)
+        for comment, (lang, lang_conf), tr in zip(normalized, detections, translations):
             sent = self.sentiment.analyze(tr.translated_text, raw_text=comment["text"])
             rows.append({
                 "Comment": comment["text"],
@@ -68,8 +89,6 @@ class CommentAnalyticsPipeline:
                 "Likes": comment["likes"],
                 "Source": comment["source"],
             })
-            if progress_callback:
-                progress_callback((idx + 1) / total)
 
         df = pd.DataFrame(rows)
         return self._summarize(df)

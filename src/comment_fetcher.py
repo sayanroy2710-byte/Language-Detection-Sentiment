@@ -62,7 +62,7 @@ def detect_platform(url: str) -> str:
     return "Unknown"
 
 
-def fetch_youtube_comments(url: str, max_comments: int = 100) -> FetchResult:
+def fetch_youtube_comments(url: str, max_comments: int | None = 1500) -> FetchResult:
     try:
         from youtube_comment_downloader import YoutubeCommentDownloader, SORT_BY_POPULAR
     except ImportError as exc:
@@ -82,7 +82,7 @@ def fetch_youtube_comments(url: str, max_comments: int = 100) -> FetchResult:
                 "likes": item.get("votes", 0),
                 "source": "YouTube",
             })
-            if len(comments) >= max_comments:
+            if max_comments is not None and len(comments) >= max_comments:
                 break
         if not comments:
             return FetchResult(
@@ -96,7 +96,7 @@ def fetch_youtube_comments(url: str, max_comments: int = 100) -> FetchResult:
         return FetchResult("YouTube", [], "error", f"Failed to fetch YouTube comments: {exc}")
 
 
-def fetch_public_ytdlp_comments(url: str, platform: str, max_comments: int = 100) -> FetchResult:
+def fetch_public_ytdlp_comments(url: str, platform: str, max_comments: int | None = 1500) -> FetchResult:
     """Best-effort public metadata/comment fetch using yt-dlp (no login/CAPTCHA bypass)."""
     try:
         import yt_dlp
@@ -108,19 +108,22 @@ def fetch_public_ytdlp_comments(url: str, platform: str, max_comments: int = 100
             f"{platform} requires authentication/API access for comments. Please paste comments or upload a CSV below.",
         )
 
+    limit_arg = str(max_comments) if max_comments is not None else "all"
     ydl_opts = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
         "getcomments": True,
-        "extractor_args": {"youtube": {"max_comments": [str(max_comments)]}},
+        "extractor_args": {"youtube": {"max_comments": [limit_arg]}},
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url.strip(), download=False)
         raw_comments = (info or {}).get("comments") or []
+        if max_comments is not None:
+            raw_comments = raw_comments[:max_comments]
         comments = []
-        for item in raw_comments[:max_comments]:
+        for item in raw_comments:
             text = str(item.get("text", "")).strip()
             if text:
                 comments.append({
@@ -148,7 +151,7 @@ def fetch_public_ytdlp_comments(url: str, platform: str, max_comments: int = 100
         )
 
 
-def fetch_comments_from_url(url: str, max_comments: int = 100) -> FetchResult:
+def fetch_comments_from_url(url: str, max_comments: int | None = 1500) -> FetchResult:
     if not url or not url.strip():
         return FetchResult("Unknown", [], "error", "Please enter a valid video or post URL.")
     platform = detect_platform(url)
