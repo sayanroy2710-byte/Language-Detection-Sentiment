@@ -194,6 +194,20 @@ if run_clicked and comments_to_analyze:
     for s_lbl in ["Positive", "Negative", "Neutral"]:
         st.markdown(f"- {format_sentiment_line(s_lbl, report.sentiment_breakdown[s_lbl])}")
 
+    # Build a unique, non-repeating color map ordered by language frequency so both
+    # charts and the legend share the exact same color and index per language.
+    ordered_langs = list(report.language_counts.keys())
+    raw_palette = (
+        px.colors.qualitative.Dark24
+        + px.colors.qualitative.Light24
+        + px.colors.qualitative.Alphabet
+    )
+    unique_palette = list(dict.fromkeys(c.upper() for c in raw_palette))
+    lang_color_map = {
+        lang: unique_palette[i % len(unique_palette)]
+        for i, lang in enumerate(ordered_langs)
+    }
+
     # Visual charts
     ch1, ch2 = st.columns(2)
     with ch1:
@@ -205,6 +219,8 @@ if run_clicked and comments_to_analyze:
             x="Language",
             y="Count",
             color="Language",
+            color_discrete_map=lang_color_map,
+            category_orders={"Language": ordered_langs},
             title="Comments per Detected Language",
         )
         fig_lang.update_layout(showlegend=False)
@@ -221,9 +237,15 @@ if run_clicked and comments_to_analyze:
             x="Sentiment",
             y="Count",
             color="Detected Language",
+            color_discrete_map=lang_color_map,
+            category_orders={
+                "Detected Language": ordered_langs,
+                "Sentiment": ["Positive", "Neutral", "Negative"],
+            },
             barmode="stack",
             title="Sentiment Distribution & Language Composition",
         )
+        fig_sent.update_layout(legend=dict(traceorder="normal"))
         st.plotly_chart(fig_sent, width="stretch")
 
     # Full detailed table + download
