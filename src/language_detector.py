@@ -39,42 +39,80 @@ SCRIPT_GROUPS = [
     (0x1000, 0x109F, {"Burmese"}),
 ]
 
-# Unambiguously English function/comment words used to protect short/tech/Indian-named English comments
-EN_CORE_WORDS = {
-    "the", "and", "that", "this", "these", "those", "with", "from", "your", "their", "they",
-    "there", "what", "which", "when", "where", "why", "will", "would", "could", "should",
-    "have", "has", "had", "been", "being", "about", "into", "some", "more", "than", "very",
-    "just", "only", "because", "between", "through", "while", "during", "before", "after",
-    "anyone", "someone", "everyone", "nothing", "everything", "please", "thanks", "thank",
-    "not", "yet", "already", "still", "always", "never", "really", "actually", "literally",
-    "available", "explanation", "slide", "slides", "notes", "lecture", "make", "send",
-    "share", "link", "code", "video", "python", "input", "output", "upload", "advances",
-    "advance", "topic", "topics", "placement", "engineering", "developer", "mobile", "tech",
-    "october", "november", "december", "january", "february", "march", "april", "august",
-    "september", "dead", "works", "machine", "great", "awesome", "helpful", "watching",
+# Short 1-2 word ASCII replies / greetings / branch acronyms that default to English when unambiguous
+SHORT_EN_SINGLETONS = {
+    "yeah", "yep", "yup", "yes", "no", "nope", "nah", "hi", "hello", "hey", "ok", "okay",
+    "lol", "lmao", "bro", "bruh", "nice", "cool", "wow", "great", "awesome", "true",
+    "same", "first", "one", "ece", "cse", "eee", "thanks", "thank", "bye",
 }
 
-# Romanized & Devanagari sibling disambiguation markers
+# Unambiguously English function/comment words used to protect short/tech/code-heavy comments
+EN_CORE_WORDS = {
+    "the", "and", "that", "this", "these", "those", "with", "from", "your", "their", "they",
+    "there", "what", "which", "when", "where", "why", "who", "how", "will", "would", "could",
+    "should", "have", "has", "had", "been", "being", "about", "into", "some", "more", "than",
+    "very", "just", "only", "because", "between", "through", "while", "during", "before",
+    "after", "anyone", "someone", "everyone", "nothing", "everything", "please", "thanks",
+    "thank", "not", "yet", "already", "still", "always", "never", "really", "actually",
+    "literally", "available", "explanation", "slide", "slides", "notes", "lecture", "make",
+    "send", "share", "copy", "paste", "link", "code", "video", "python", "input", "output",
+    "upload", "advance", "advances", "topic", "topics", "placement", "engineering", "developer",
+    "mobile", "tech", "techstack", "stage", "stages", "commit", "split", "test", "bugs",
+    "possible", "commerce", "student", "students", "switch", "career", "each", "else",
+    "october", "november", "december", "january", "february", "march", "april", "august",
+    "september", "dead", "works", "machine", "great", "awesome", "helpful", "watching",
+    "first", "yeah", "yep", "yes", "nope", "nah", "nth",
+}
+
+# Common European function words so English-guard never overrides true French/German/Spanish/Italian/etc.
+EURO_GUARD_WORDS = {
+    "le", "la", "les", "des", "une", "est", "sont", "pour", "avec", "dans", "tres", "merci", "beaucoup", "bonjour", "oui",
+    "der", "die", "das", "und", "ist", "sind", "nicht", "ich", "ein", "eine", "mit", "fur", "danke", "sehr", "gut", "gutes",
+    "el", "los", "las", "por", "para", "con", "muy", "es", "una", "gracias", "hola", "bueno", "pero", "como", "este", "esta",
+    "il", "lo", "gli", "che", "sono", "grazie", "mille", "molto", "questo", "questa", "ciao", "bello",
+    "het", "een", "van", "dat", "zijn", "voor", "met", "niet", "dank", "goed",
+    "och", "det", "att", "som", "jag", "inte", "med", "till", "tack", "bra",
+    "que", "nao", "com", "uma", "obrigado", "muito", "bom", "isso",
+    "nie", "jest", "sie", "ale", "bardzo", "dziekuje",
+}
+
+# Strictly Hinglish / Hindi grammatical, verb, pronoun, and postposition markers
 HINGLISH_MARKERS = {
-    "sab", "sabki", "sabke", "sabka", "bhai", "bhaiya", "krdo", "kardo", "karo", "kare",
-    "karega", "karenge", "kar", "hojae", "hojayega", "hojayaga", "jayega", "jayegaa",
-    "jayege", "jayenge", "jaega", "jaoge", "jaye", "ruk", "bhagwan", "maharaj", "baal",
-    "takla", "takle", "chala", "gye", "gaye", "bhul", "chodd", "jindagi", "zindagi",
-    "nahi", "nhi", "nai", "kya", "hai", "hain", "hoon", "hu", "rahe", "raha", "rahi",
+    "sab", "sabki", "sabke", "sabka", "krdo", "kardo", "karo", "kare", "karega",
+    "karenge", "kar", "hojae", "hojayega", "hojayaga", "jayega", "jayegaa", "jayege",
+    "jayenge", "jaega", "jaoge", "jaye", "ruk", "bhagwan", "maharaj", "baal", "takla",
+    "takle", "chala", "gye", "gaye", "bhul", "chodd", "jindagi", "zindagi", "nahi",
+    "nhi", "nai", "kya", "hai", "hain", "hoon", "hu", "h", "rahe", "raha", "rahi",
     "rha", "rhe", "rhi", "apne", "apna", "apni", "duniya", "jawab", "kassam", "pakka",
-    "pta", "pata", "pahli", "pehle", "baar", "hota", "khus", "khush", "varna", "thhik",
-    "thik", "theek", "mein", "liye", "unke", "uske", "iske", "uska", "iska", "mere",
-    "mera", "meri", "tum", "aapko", "aap", "kaise", "jaise", "vese", "waise", "acha",
-    "achha", "accha", "bohot", "bahut", "kaam", "yaar", "bhi", "toh", "aur", "chahiye",
-    "sikho", "sikhte", "sikhna", "seekho", "seekhna", "seekh", "kamao", "dabake", "jata",
+    "pta", "pata", "pahli", "pehle", "baar", "hota", "hoti", "hote", "khus", "khush",
+    "varna", "thhik", "thik", "theek", "mein", "liye", "unke", "uske", "iske", "uska",
+    "iska", "mere", "mera", "meri", "tum", "aapko", "aap", "apka", "aapka", "kaise",
+    "jaise", "vese", "waise", "acha", "achha", "accha", "acchi", "achhi", "bohot",
+    "bahut", "kaam", "bhi", "toh", "aur", "chahiye", "chayie", "sikho", "sikhte",
+    "sikhna", "sikhke", "seekho", "seekhna", "seekh", "kamao", "dabake", "jata",
     "jate", "jungi", "jaunga", "mil", "milegi", "milta", "dekh", "dekhli", "dekha",
     "dekhlo", "dekho", "katham", "khatam", "hoga", "hogi", "honge", "kuch", "koi",
     "kyu", "kyun", "isme", "usme", "samajh", "lagta", "banao", "banaya", "batao",
-    "walay", "wale", "bacho", "lagao", "lagway", "lagwao",
+    "walay", "wale", "bacho", "lagao", "lagway", "lagwao", "bakwas", "nikla",
+    "nikli", "nikal", "krna", "karna", "krne", "karne", "karta", "karte", "karti",
+    "likho", "kharid", "cheez", "lekin", "kaha", "kahan", "ban", "mat", "kro", "aad",
+    "faltoo", "faltu", "kardega", "kardenge", "krwa", "liya", "dena", "lena", "ko",
+}
+
+HINDI_UNIQ_VERBS = {
+    "dena", "lena", "krna", "karna", "krne", "karne", "hota", "hoti", "hote", "hain",
+    "hai", "hoon", "hu", "raha", "rahe", "rahi", "gaya", "gaye", "jaye", "jayega",
+    "karo", "kardo", "krdo", "sikho", "kamao", "sikhke", "karta", "karte", "acchi",
+    "likho", "bakwas", "nikla", "apka", "aapka", "nahi", "nhi", "kya",
 }
 
 ROM_INDIAN_SIBLINGS = {
     "Hindi", "Urdu", "Punjabi", "Gujarati", "Sindhi", "Bengali", "Assamese", "Marathi", "Nepali", "Odia"
+}
+
+# Language classes that may be predicted on short Romanized Hinglish comments
+HINGLISH_CONFUSABLE_CLASSES = ROM_INDIAN_SIBLINGS | {
+    "Javanese", "Swahili", "Indonesian", "Malay", "Tagalog", "Turkish", "Yoruba", "Hausa"
 }
 
 URDU_DISTINCT = {
@@ -131,6 +169,11 @@ def clean_comment_for_detection(text: str) -> str:
         else:
             out.append(" ")
     return re.sub(r"\s+", " ", "".join(out)).strip().lower()
+
+
+def _collapse_elongations(word: str) -> str:
+    """Collapse repeated characters ('firstt' -> 'first', 'onee' -> 'one') for slang lookup."""
+    return re.sub(r"(.)\1+", r"\1", word)
 
 
 def detect_dominant_script_classes(text: str) -> set[str] | None:
@@ -355,7 +398,7 @@ class LocalLanguageDetector:
         if not ctext.isascii():
             return pred_lang, conf_val
 
-        # Romanized sibling cues
+        # Romanized Indian & Latin sibling lexical signals
         ur_hits = sum(w in URDU_DISTINCT for w in words)
         pa_hits = sum(w in PUNJABI_DISTINCT for w in words)
         gu_hits = sum(w in GUJARATI_DISTINCT for w in words)
@@ -363,6 +406,7 @@ class LocalLanguageDetector:
         mr_hits = sum(w in MARATHI_ROM_DISTINCT for w in words)
         ne_hits = sum(w in NEPALI_ROM_DISTINCT for w in words)
         hi_hits = sum(w in HINGLISH_MARKERS for w in words)
+        euro_hits = sum(w in EURO_GUARD_WORDS for w in words)
 
         # Bengali vs Assamese (e.g. "ami bhalo achi tumi bhalo acho")
         if pred_lang == "Assamese" and bn_hits >= 2:
@@ -381,30 +425,37 @@ class LocalLanguageDetector:
             if pa_hits >= 2 or "pind" in word_set or "sohna" in word_set or "tusi" in word_set:
                 return "Punjabi", max(pa_prob, 0.70)
 
-        # Hinglish disambiguation against Urdu/Marathi/Punjabi/Sindhi/Nepali when zero sibling-unique cues
+        # Hinglish disambiguation (across Indian siblings AND confusable Latin languages like Javanese/Swahili)
         has_sibling_distinct = (ur_hits + pa_hits + gu_hits + bn_hits + mr_hits + ne_hits) > 0
+        has_hi_verb = bool(word_set & HINDI_UNIQ_VERBS)
         if (
-            pred_lang in ROM_INDIAN_SIBLINGS
+            pred_lang in HINGLISH_CONFUSABLE_CLASSES
             and pred_lang != "Hindi"
             and not has_sibling_distinct
-            and hi_hits >= 2
+            and (hi_hits >= 2 or (has_hi_verb and ("ko" in word_set or conf_val < 0.65)))
         ):
             hi_prob = float(probs[self.label2idx["Hindi"]])
-            return "Hindi", max(hi_prob, min(0.90, 0.55 + 0.08 * hi_hits))
+            return "Hindi", max(hi_prob, min(0.90, 0.55 + 0.08 * max(hi_hits, 2)))
 
-        # Protect short ASCII English comments (e.g. Indian names + English syntax or 1-3 word English phrases)
-        en_hits = sum(w in EN_CORE_WORDS for w in words)
-        any_indian_rom = (hi_hits + ur_hits + pa_hits + gu_hits + bn_hits + mr_hits + ne_hits) > 0
-        if (
-            pred_lang != "English"
-            and not any_indian_rom
-            and (pred_lang in ROM_INDIAN_SIBLINGS or conf_val < 0.85)
-        ):
-            if (len(words) <= 4 and en_hits >= 1 and conf_val < 0.85) or (
-                en_hits >= 2 and (en_hits >= 3 or "of" in word_set or "is" in word_set or "in" in word_set or "and" in word_set)
-            ):
+        # Protect short/slang ASCII English and English-syntax comments carrying an Indian honorific ("bhai"/"sir")
+        collapsed_words = [_collapse_elongations(w) for w in words]
+        en_hits = sum((w in EN_CORE_WORDS or cw in EN_CORE_WORDS) for w, cw in zip(words, collapsed_words))
+        if len(words) <= 2 and all((w in SHORT_EN_SINGLETONS or cw in SHORT_EN_SINGLETONS) for w, cw in zip(words, collapsed_words)):
+            en_prob = float(probs[self.label2idx["English"]])
+            return "English", max(en_prob, 0.80)
+
+        # Any other Indian syntax markers prevent an English override; guard European predictions unless clear
+        indian_syntax = hi_hits + ur_hits + pa_hits + gu_hits + bn_hits + mr_hits + ne_hits
+        euro_block = euro_hits > 0 and pred_lang in {"French", "German", "Spanish", "Italian", "Dutch", "Swedish", "Portugese", "Polish"}
+        if pred_lang != "English" and indian_syntax == 0 and not euro_block:
+            is_low_conf_short = len(words) <= 4 and en_hits >= 1 and conf_val < 0.85
+            is_strong_en_syntax = en_hits >= 2 and (
+                en_hits >= 3
+                or bool(word_set & {"the", "and", "of", "is", "are", "in", "to", "for", "from", "with", "on", "please", "each", "not", "else"})
+            )
+            if is_low_conf_short or is_strong_en_syntax:
                 en_prob = float(probs[self.label2idx["English"]])
-                return "English", max(en_prob, 0.75)
+                return "English", max(en_prob, 0.78)
 
         return pred_lang, conf_val
 
