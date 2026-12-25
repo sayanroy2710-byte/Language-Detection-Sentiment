@@ -1,3 +1,12 @@
+import os
+import torch
+
+# Prevent Streamlit Cloud's local_sources_watcher from inspecting torch.classes
+try:
+    torch.classes.__path__ = []
+except Exception:
+    pass
+
 import streamlit as st
 import pandas as pd
 import plotly.express as px
