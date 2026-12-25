@@ -1,0 +1,150 @@
+"""Per-language translation router with Romanized-to-native recovery and free online / Opus-MT backends."""
+
+from dataclasses import dataclass
+from functools import lru_cache
+import re
+import time
+import requests
+from .config import LANGUAGE_ROUTING, NON_LATIN_LANGUAGES
+
+
+@dataclass
+class TranslationResult:
+    translated_text: str
+    native_text: str
+    model_used: str
+    was_transliterated: bool
+
+
+def is_mostly_ascii_letters(text: str) -> bool:
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters:
+        return False
+    return (sum(ch.isascii() for ch in letters) / len(letters)) >= 0.70
+
+
+class LanguageTranslator:
+    """Translates comments from any detected language to English using per-language free online models."""
+
+    def __init__(self, backend: str = "online", timeout: int = 10):
+        """
+        backend:
+          - 'online': Free per-language online endpoint + Google Input Tools Roman->native pre-step
+          - 'opus_mt': Per-language Helsinki-NLP/opus-mt-{src}-en HuggingFace models (local/GPU)
+        """
+        self.backend = backend
+        self.timeout = timeout
+        self.session = requests.Session()
+        self.session.headers.update({"User-Agent": "Mozilla/5.0"})
+        self._opus_pipelines: dict[str, object] = {}
+
+    @lru_cache(maxsize=2048)
+    def _transliterate_roman_to_native(self, text: str, itc_code: str) -> str:
+        """Convert Romanized non-Latin text (e.g. 'ami bhalo achi') into native script via Input Tools."""
+        try:
+            resp = self.session.get(
+                "https://inputtools.google.com/request",
+                params={
+                    "text": text[:500],
+                    "itc": itc_code,
+                    "num": 1,
+                    "cp": 0,
+                    "cs": 1,
+                    "ie": "utf-8",
+                    "oe": "utf-8",
+                },
+                timeout=self.timeout,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if data and data[0] == "SUCCESS" and len(data) > 1:
+                    converted = " ".join(seg[1][0] for seg in data[1] if seg and len(seg) > 1 and seg[1])
+                    converted = re.sub(r"\s+([.,?!;:])", r"\1", converted).strip()
+                    if converted:
+                        return converted
+        except Exception:
+            pass
+        return text
+
+    @lru_cache(maxsize=2048)
+    def _gtx_translate(self, text: str, src_iso: str) -> str | None:
+        try:
+            resp = self.session.get(
+                "https://translate.googleapis.com/translate_a/single",
+                params={"client": "gtx", "sl": src_iso, "tl": "en", "dt": "t", "q": text[:2000]},
+                timeout=self.timeout,
+            )
+            if resp.status_code == 200:
+                chunks = resp.json()[0]
+                return "".join(c[0] for c in chunks if c and c[0]).strip()
+        except Exception:
+            pass
+        return None
+
+    def _mymemory_translate(self, text: str, src_iso: str) -> str | None:
+        if src_iso == "auto":
+            return None
+        try:
+            from deep_translator import MyMemoryTranslator
+
+            return MyMemoryTranslator(source=src_iso, target="en").translate(text[:450])
+        except Exception:
+            return None
+
+    def _opus_translate(self, text: str, model_id: str) -> str | None:
+        try:
+            if model_id not in self._opus_pipelines:
+                from transformers import pipeline
+
+                self._opus_pipelines[model_id] = pipeline("translation", model=model_id)
+            pipe = self._opus_pipelines[model_id]
+            res = pipe(text[:450], max_length=256)
+            return res[0]["translation_text"].strip()
+        except Exception:
+            return None
+
+    def translate(self, text: str, detected_language: str) -> TranslationResult:
+        clean_text = str(text).strip()
+        if not clean_text:
+            return TranslationResult("", "", "Empty", False)
+
+        if detected_language == "English":
+            return TranslationResult(clean_text, clean_text, "Direct (English)", False)
+
+        route = LANGUAGE_ROUTING.get(
+            detected_language,
+            {"iso": "auto", "itc": None, "opus_mt": "Helsinki-NLP/opus-mt-mul-en"},
+        )
+        src_iso = route["iso"]
+        itc_code = route["itc"]
+        opus_id = route["opus_mt"]
+
+        # Step 1: If detected non-Latin language was typed in English letters, transliterate first
+        native_text = clean_text
+        was_translit = False
+        if detected_language in NON_LATIN_LANGUAGES and itc_code and is_mostly_ascii_letters(clean_text):
+            converted = self._transliterate_roman_to_native(clean_text, itc_code)
+            if converted and converted != clean_text:
+                native_text = converted
+                was_translit = True
+
+        # Step 2: Translate using the detected language's model/route
+        if self.backend == "opus_mt" and opus_id:
+            out = self._opus_translate(native_text, opus_id)
+            if out:
+                model_label = f"{itc_code} + {opus_id}" if was_translit else opus_id
+                return TranslationResult(out, native_text, model_label, was_translit)
+
+        # Free online per-language translator (GTX -> MyMemory fallback)
+        out = self._gtx_translate(native_text, src_iso)
+        if not out and src_iso != "auto":
+            out = self._gtx_translate(native_text, "auto")
+        if not out:
+            time.sleep(0.1)
+            out = self._mymemory_translate(native_text, src_iso)
+            if out:
+                model_label = f"{itc_code} + MyMemory({src_iso}->en)" if was_translit else f"MyMemory({src_iso}->en)"
+                return TranslationResult(out, native_text, model_label, was_translit)
+
+        model_label = f"{itc_code} + Online({src_iso}->en)" if was_translit else f"Online({src_iso}->en)"
+        return TranslationResult(out or native_text, native_text, model_label, was_translit)
