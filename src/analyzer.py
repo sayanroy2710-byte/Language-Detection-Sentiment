@@ -54,7 +54,7 @@ class CommentAnalyticsPipeline:
         rows = []
         for idx, (comment, (lang, lang_conf)) in enumerate(zip(normalized, detections)):
             tr = self.translator.translate(comment["text"], lang)
-            sent = self.sentiment.analyze(tr.translated_text)
+            sent = self.sentiment.analyze(tr.translated_text, raw_text=comment["text"])
             rows.append({
                 "Comment": comment["text"],
                 "Detected Language": lang,

@@ -1,6 +1,8 @@
 import json
 import math
 import os
+import re
+import unicodedata
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -12,6 +14,100 @@ DEFAULT_MODEL_DIR = os.path.join(
     "transformer",
     "saved_models",
 )
+
+# Restrict logits to matching languages when a comment uses a non-Latin Unicode script
+SCRIPT_GROUPS = [
+    (0x0900, 0x097F, {"Hindi", "Marathi", "Nepali", "Sanskrit", "Bhojpuri", "Maithili", "Konkani", "Bodo"}),
+    (0x0980, 0x09FF, {"Bengali", "Assamese"}),
+    (0x0B80, 0x0BFF, {"Tamil"}),
+    (0x0C00, 0x0C7F, {"Telugu"}),
+    (0x0A80, 0x0AFF, {"Gujarati"}),
+    (0x0C80, 0x0CFF, {"Kannada"}),
+    (0x0D00, 0x0D7F, {"Malayalam"}),
+    (0x0A00, 0x0A7F, {"Punjabi"}),
+    (0x0B00, 0x0B7F, {"Odia"}),
+    (0x0D80, 0x0DFF, {"Sinhala"}),
+    (0xAC00, 0xD7AF, {"Korean"}),
+    (0x3040, 0x30FF, {"Japanese"}),
+    (0x0370, 0x03FF, {"Greek"}),
+    (0x0E00, 0x0E7F, {"Thai"}),
+    (0x0400, 0x04FF, {"Russian", "Ukrainian"}),
+    (0x0600, 0x06FF, {"Arabic", "Urdu", "Persian", "Pushto", "Sindhi"}),
+    (0x0590, 0x05FF, {"Hebrew"}),
+    (0x1200, 0x137F, {"Amharic"}),
+    (0x1000, 0x109F, {"Burmese"}),
+]
+
+SHORT_EN_HINTS = {
+    "also", "right", "only", "very", "just", "now", "here", "there", "this", "that",
+    "yes", "no", "ok", "okay", "nice", "good", "great", "best", "worst", "same",
+    "true", "lol", "bro", "thanks", "thank", "please", "sorry", "really", "actually",
+    "exam", "exams", "neet", "jee", "cuet", "ssc", "cgl", "upsc", "video", "hair",
+}
+
+# Romanized Hindi/Hinglish lexical cues vs distinct sibling markers
+HINGLISH_MARKERS = {
+    "sab", "sabki", "sabke", "sabka", "bhai", "bhaiya", "krdo", "kardo", "karo",
+    "kare", "karega", "karenge", "kar", "hojae", "hojayega", "hojayaga", "jayega",
+    "jayegaa", "jayege", "jayenge", "jaega", "jaoge", "jaye", "ruk", "bhagwan",
+    "maharaj", "baal", "takla", "takle", "chala", "gye", "gaye", "bul", "bhul",
+    "chodd", "jindagi", "zindagi", "nahi", "nhi", "nai", "kya", "hai", "hain",
+    "hoon", "rahe", "raha", "rahi", "rha", "rhe", "rhi", "apne", "duniya", "jawab",
+    "kassam", "pakka", "pta", "pata", "pahli", "pehle", "baar", "hota", "khus",
+    "khush", "varna", "thhik", "thik", "theek", "mein", "liye", "unke", "uske",
+    "iske", "uska", "iska", "mere", "mera", "meri", "tum", "aapko", "aap",
+    "kaise", "jaise", "vese", "waise", "acha", "achha", "accha", "bohot", "bahut",
+    "kaam", "kam", "yaar", "bhi", "toh", "aur", "chahiye", "grow", "par",
+}
+STRONG_HINGLISH = {
+    "sabki", "sabke", "sabka", "bhai", "krdo", "kardo", "hojae", "hojayega",
+    "hojayaga", "jayega", "jayegaa", "jayege", "jayenge", "jaega", "ruk",
+    "bhagwan", "maharaj", "takla", "takle", "chala", "gye", "gaye", "bhul",
+    "chodd", "jindagi", "nahi", "nhi", "nai", "rahe", "raha", "rahi", "rha",
+    "rhe", "rhi", "apne", "duniya", "jawab", "kassam", "pakka", "pta", "pata",
+    "pahli", "hota", "khus", "varna", "thhik", "thik", "unke", "uske", "jaise",
+    "vese", "achha", "accha", "aapko", "kaise", "bhaiyya", "bhaiya", "baal",
+}
+URDU_DISTINCT = {"shukriya", "khuda", "hafiz", "janab", "allah", "lahore", "karachi", "pakistan", "masarrat", "guftagu", "imtehaan", "bakhair", "walikum", "assalam"}
+PUNJABI_DISTINCT = {"tusi", "kiven", "tuhada", "tuhadi", "tuhanu", "sadda", "vadiya", "dhanwaad", "pind", "veere", "sat", "akal", "vich", "naal", "eh", "oh"}
+GUJARATI_DISTINCT = {"majama", "chhu", "chhe", "chho", "tame", "tamne", "tamara", "kem", "shu", "hu", "aavjo", "aabhar", "saras", "pan"}
+BENGALI_DISTINCT = {"ami", "tumi", "apni", "bhalo", "valo", "achi", "achhi", "acho", "ache", "kemon", "korbo", "korchi", "hobe", "hoyeche", "chilo", "bondhu", "ekta", "ektu", "theke", "jonno", "khub", "onek"}
+
+MENTION_RE = re.compile(r"@[\w.\-]+")
+URL_RE = re.compile(r"https?://\S+|www\.\S+")
+TIMESTAMP_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
+DIGIT_RE = re.compile(r"\b\d+\b")
+EMOJI_RE = re.compile(r"[\U00010000-\U0010FFFF\u2600-\u27BF\u2300-\u23FF\uFE00-\uFE0F\u200D]+")
+
+
+def clean_comment_for_detection(text: str) -> str:
+    """Strip @mentions, URLs, timestamps, isolated numbers, and emojis while keeping letters/words."""
+    s = str(text)
+    s = MENTION_RE.sub(" ", s)
+    s = URL_RE.sub(" ", s)
+    s = TIMESTAMP_RE.sub(" ", s)
+    s = DIGIT_RE.sub(" ", s)
+    s = EMOJI_RE.sub(" ", s)
+    cleaned_chars = []
+    for ch in s:
+        cat = unicodedata.category(ch)
+        if cat[0] in ("S", "C"):
+            cleaned_chars.append(" ")
+        else:
+            cleaned_chars.append(ch)
+    s = "".join(cleaned_chars)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def detect_dominant_script_classes(text: str) -> set[str] | None:
+    letters = [ch for ch in text if unicodedata.category(ch).startswith("L")]
+    if not letters:
+        return None
+    for lo, hi, allowed in SCRIPT_GROUPS:
+        count = sum(lo <= ord(ch) <= hi for ch in letters)
+        if count / len(letters) >= 0.25:
+            return allowed
+    return None
 
 
 class MultiHeadSelfAttention(nn.Module):
@@ -109,7 +205,7 @@ class LanguageTransformer(nn.Module):
 
 
 class LocalLanguageDetector:
-    """Loads our locally trained Transformer state_dict cleanly across all PyTorch/Python versions."""
+    """Loads our locally trained Transformer state_dict with @mention cleanup and script/code-mix guards."""
 
     def __init__(
         self,
@@ -124,6 +220,7 @@ class LocalLanguageDetector:
         with open(self.labels_path, "r", encoding="utf-8") as f:
             meta = json.load(f)
         self.id2label: dict[str, str] = meta["id2label"]
+        self.label2idx: dict[str, int] = {v: int(k) for k, v in self.id2label.items()}
         self.max_len: int = int(meta["max_len"])
 
         self.model = LanguageTransformer(
@@ -152,11 +249,60 @@ class LocalLanguageDetector:
     def detect_batch(self, texts: list[str], batch_size: int = 128) -> list[tuple[str, float]]:
         if not texts:
             return []
-        results: list[tuple[str, float]] = []
-        for i in range(0, len(texts), batch_size):
-            x = self.encode_batch(texts[i : i + batch_size]).to(self.device)
-            probs = torch.softmax(self.model(x), dim=-1)
-            confs, idxs = probs.max(dim=-1)
-            for conf, idx in zip(confs.tolist(), idxs.tolist()):
-                results.append((self.id2label[str(int(idx))], float(conf)))
+
+        cleaned_texts = [clean_comment_for_detection(t) for t in texts]
+        valid_indices = []
+        valid_cleaned = []
+        results: list[tuple[str, float]] = [("Emoji / Mention", 1.0)] * len(texts)
+
+        for idx, ctext in enumerate(cleaned_texts):
+            alpha_count = sum(ch.isalpha() for ch in ctext)
+            if alpha_count >= 2:
+                valid_indices.append(idx)
+                valid_cleaned.append(ctext)
+
+        for start in range(0, len(valid_cleaned), batch_size):
+            batch_txt = valid_cleaned[start : start + batch_size]
+            batch_orig_idx = valid_indices[start : start + batch_size]
+            x = self.encode_batch(batch_txt).to(self.device)
+            logits = self.model(x)
+
+            for row_i, (orig_i, ctext) in enumerate(zip(batch_orig_idx, batch_txt)):
+                row_logits = logits[row_i].clone()
+                allowed = detect_dominant_script_classes(ctext)
+                if allowed is not None:
+                    allowed_ids = {self.label2idx[lbl] for lbl in allowed if lbl in self.label2idx}
+                    for cls_id in range(row_logits.numel()):
+                        if cls_id not in allowed_ids:
+                            row_logits[cls_id] = float("-inf")
+
+                probs = torch.softmax(row_logits, dim=-1)
+                conf, pred_id = probs.max(dim=-1)
+                pred_lang = self.id2label[str(int(pred_id))]
+                conf_val = float(conf)
+
+                if ctext.isascii():
+                    words = re.findall(r"[a-zA-Z]+", ctext.lower())
+                    word_set = set(words)
+                    hi_hits = sum(w in HINGLISH_MARKERS for w in words)
+                    strong_hi_hits = sum(w in STRONG_HINGLISH for w in words)
+
+                    # Disambiguate code-mixed Hinglish when confused with Urdu/Punjabi/Gujarati/Sindhi/English
+                    has_other_distinct = bool(
+                        (word_set & URDU_DISTINCT)
+                        or (word_set & PUNJABI_DISTINCT)
+                        or (word_set & GUJARATI_DISTINCT)
+                        or (word_set & BENGALI_DISTINCT)
+                    )
+                    if not has_other_distinct and (strong_hi_hits >= 2 or (hi_hits >= 3 and strong_hi_hits >= 1)):
+                        if pred_lang in {"Urdu", "Punjabi", "Gujarati", "Sindhi", "English", "Nepali", "Assamese", "Bengali", "Marathi"}:
+                            hi_prob = float(probs[self.label2idx["Hindi"]])
+                            pred_lang = "Hindi"
+                            conf_val = max(hi_prob, min(0.92, 0.55 + 0.08 * hi_hits))
+                    elif len(words) <= 3 and conf_val < 0.72 and any(w in SHORT_EN_HINTS for w in words):
+                        pred_lang = "English"
+                        conf_val = max(conf_val, float(probs[self.label2idx["English"]]))
+
+                results[orig_i] = (pred_lang, conf_val)
+
         return results

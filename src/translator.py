@@ -1,11 +1,18 @@
-"""Per-language translation router with Romanized-to-native recovery and free online / Opus-MT backends."""
+"""Per-language translation router with mention cleanup, Romanized-to-native recovery, and online/Opus-MT backends."""
 
 from dataclasses import dataclass
 from functools import lru_cache
 import re
 import time
+import unicodedata
 import requests
 from .config import LANGUAGE_ROUTING, NON_LATIN_LANGUAGES
+
+
+MENTION_RE = re.compile(r"@[\w.\-]+")
+URL_RE = re.compile(r"https?://\S+|www\.\S+")
+TIMESTAMP_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
+EMOJI_RE = re.compile(r"[\U00010000-\U0010FFFF\u2600-\u27BF\u2300-\u23FF\uFE00-\uFE0F\u200D]+")
 
 
 @dataclass
@@ -14,6 +21,22 @@ class TranslationResult:
     native_text: str
     model_used: str
     was_transliterated: bool
+
+
+def strip_noise_for_translation(text: str) -> str:
+    """Remove @mentions, URLs, timestamps, and emojis so transliterators don't mangle usernames."""
+    s = MENTION_RE.sub(" ", str(text))
+    s = URL_RE.sub(" ", s)
+    s = TIMESTAMP_RE.sub(" ", s)
+    s = EMOJI_RE.sub(" ", s)
+    out = []
+    for ch in s:
+        cat = unicodedata.category(ch)
+        if cat[0] in ("S", "C"):
+            out.append(" ")
+        else:
+            out.append(ch)
+    return re.sub(r"\s+", " ", "".join(out)).strip()
 
 
 def is_mostly_ascii_letters(text: str) -> bool:
@@ -27,11 +50,6 @@ class LanguageTranslator:
     """Translates comments from any detected language to English using per-language free online models."""
 
     def __init__(self, backend: str = "online", timeout: int = 10):
-        """
-        backend:
-          - 'online': Free per-language online endpoint + Google Input Tools Roman->native pre-step
-          - 'opus_mt': Per-language Helsinki-NLP/opus-mt-{src}-en HuggingFace models (local/GPU)
-        """
         self.backend = backend
         self.timeout = timeout
         self.session = requests.Session()
@@ -104,9 +122,14 @@ class LanguageTranslator:
             return None
 
     def translate(self, text: str, detected_language: str) -> TranslationResult:
-        clean_text = str(text).strip()
-        if not clean_text:
+        raw_text = str(text).strip()
+        if not raw_text:
             return TranslationResult("", "", "Empty", False)
+
+        if detected_language == "Emoji / Mention":
+            return TranslationResult(raw_text, raw_text, "Skipped (Emoji / Mention)", False)
+
+        clean_text = strip_noise_for_translation(raw_text) or raw_text
 
         if detected_language == "English":
             return TranslationResult(clean_text, clean_text, "Direct (English)", False)
@@ -119,7 +142,7 @@ class LanguageTranslator:
         itc_code = route["itc"]
         opus_id = route["opus_mt"]
 
-        # Step 1: If detected non-Latin language was typed in English letters, transliterate first
+        # Step 1: If detected non-Latin language was typed in English letters, transliterate cleaned text first
         native_text = clean_text
         was_translit = False
         if detected_language in NON_LATIN_LANGUAGES and itc_code and is_mostly_ascii_letters(clean_text):
@@ -135,7 +158,6 @@ class LanguageTranslator:
                 model_label = f"{itc_code} + {opus_id}" if was_translit else opus_id
                 return TranslationResult(out, native_text, model_label, was_translit)
 
-        # Free online per-language translator (GTX -> MyMemory fallback)
         out = self._gtx_translate(native_text, src_iso)
         if not out and src_iso != "auto":
             out = self._gtx_translate(native_text, "auto")

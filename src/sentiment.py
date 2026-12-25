@@ -1,6 +1,10 @@
-"""Free 3-class Sentiment Analysis (Positive / Negative / Neutral)."""
+"""Free 3-class Sentiment Analysis (Positive / Negative / Neutral) with emoji awareness."""
 
 from dataclasses import dataclass
+
+
+POS_EMOJIS = set("😂🤣❤️♥😍🔥🎉😊👍🙌👏✨💯🥳🤩😁😄")
+NEG_EMOJIS = set("😭😡💔👎💀😞😢😤😒😔🤬")
 
 
 @dataclass
@@ -37,14 +41,15 @@ class SentimentAnalyzer:
             )
         return self._roberta
 
-    def analyze(self, english_text: str) -> SentimentResult:
+    def analyze(self, english_text: str, raw_text: str = "") -> SentimentResult:
         txt = str(english_text).strip()
-        if not txt:
+        source_for_emoji = f"{txt} {raw_text}"
+        if not txt and not raw_text.strip():
             return SentimentResult("Neutral", 0.0)
 
         if self.backend == "roberta":
             pipe = self._get_roberta()
-            res = pipe(txt[:512])[0]
+            res = pipe((txt or raw_text)[:512])[0]
             raw_lbl = str(res["label"]).lower()
             if "pos" in raw_lbl:
                 lbl = "Positive"
@@ -56,6 +61,16 @@ class SentimentAnalyzer:
 
         scores = self._get_vader().polarity_scores(txt)
         comp = float(scores["compound"])
+
+        # Add gentle emoji polarity signal when VADER sees neutral/emoji-only reactions
+        pos_em = sum(ch in POS_EMOJIS for ch in source_for_emoji)
+        neg_em = sum(ch in NEG_EMOJIS for ch in source_for_emoji)
+        if abs(comp) < 0.05 and (pos_em > 0 or neg_em > 0):
+            if pos_em > neg_em:
+                return SentimentResult("Positive", min(0.95, 0.55 + 0.1 * pos_em))
+            if neg_em > pos_em:
+                return SentimentResult("Negative", min(0.95, 0.55 + 0.1 * neg_em))
+
         if comp >= 0.05:
             return SentimentResult("Positive", float(scores["pos"]))
         if comp <= -0.05:
