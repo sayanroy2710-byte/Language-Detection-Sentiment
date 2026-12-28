@@ -39,11 +39,19 @@ SCRIPT_GROUPS = [
     (0x1000, 0x109F, {"Burmese"}),
 ]
 
-# Short 1-2 word ASCII replies / greetings / branch acronyms that default to English when unambiguous
+# Languages in our 57-class label space that only appear in non-Latin scripts (never Romanized)
+ONLY_NON_LATIN_CLASSES = {
+    "Amharic", "Burmese", "Bhojpuri", "Bodo", "Konkani", "Maithili", "Hebrew", "Ukrainian",
+}
+
+# Short 1-2 word ASCII replies / laughter / slang / branch acronyms that default to English when unambiguous
 SHORT_EN_SINGLETONS = {
     "yeah", "yep", "yup", "yes", "no", "nope", "nah", "hi", "hello", "hey", "ok", "okay",
-    "lol", "lmao", "bro", "bruh", "nice", "cool", "wow", "great", "awesome", "true",
-    "same", "first", "one", "ece", "cse", "eee", "thanks", "thank", "bye",
+    "lol", "lmao", "lmfao", "rofl", "xd", "haha", "hahaha", "hahahaha", "hehe", "ya",
+    "sus", "bro", "bruh", "nice", "cool", "wow", "great", "awesome", "true", "same",
+    "first", "one", "ece", "cse", "eee", "thanks", "thank", "bye", "amen", "legend",
+    "automation", "gratitude", "damn", "yap", "ratio", "ikr", "adblock", "adblocker",
+    "aura", "yhh",
 }
 
 # Unambiguously English function/comment words used to protect short/tech/code-heavy comments
@@ -61,7 +69,15 @@ EN_CORE_WORDS = {
     "possible", "commerce", "student", "students", "switch", "career", "each", "else",
     "october", "november", "december", "january", "february", "march", "april", "august",
     "september", "dead", "works", "machine", "great", "awesome", "helpful", "watching",
-    "first", "yeah", "yep", "yes", "nope", "nah", "nth",
+    "first", "yeah", "yep", "yes", "nope", "nah", "nth", "but", "same", "lawyer", "good",
+    "years", "old", "new", "name", "age", "status", "patient", "print", "goat", "lol",
+    "lmao", "xd", "haha", "hahaha", "hahahaha", "motivational", "speaker", "speacher",
+    "internet", "subscription", "earns", "bro", "letsgo", "adblock", "adblocker", "because",
+}
+
+EN_PHRASE_BIGRAMS = {
+    "i m", "i am", "you are", "he is", "she is", "it is", "we are", "they are",
+    "years old", "ha ha", "l m", "m a", "a o",
 }
 
 # Common European function words so English-guard never overrides true French/German/Spanish/Italian/etc.
@@ -93,17 +109,18 @@ HINGLISH_MARKERS = {
     "jate", "jungi", "jaunga", "mil", "milegi", "milta", "dekh", "dekhli", "dekha",
     "dekhlo", "dekho", "katham", "khatam", "hoga", "hogi", "honge", "kuch", "koi",
     "kyu", "kyun", "isme", "usme", "samajh", "lagta", "banao", "banaya", "batao",
-    "walay", "wale", "bacho", "lagao", "lagway", "lagwao", "bakwas", "nikla",
+    "walay", "wale", "bacho", "bachay", "lagao", "lagway", "lagwao", "bakwas", "nikla",
     "nikli", "nikal", "krna", "karna", "krne", "karne", "karta", "karte", "karti",
     "likho", "kharid", "cheez", "lekin", "kaha", "kahan", "ban", "mat", "kro", "aad",
     "faltoo", "faltu", "kardega", "kardenge", "krwa", "liya", "dena", "lena", "ko",
+    "shi", "sahi", "bola", "boli", "bole", "dobara", "kr", "di", "diya", "diye",
 }
 
 HINDI_UNIQ_VERBS = {
     "dena", "lena", "krna", "karna", "krne", "karne", "hota", "hoti", "hote", "hain",
     "hai", "hoon", "hu", "raha", "rahe", "rahi", "gaya", "gaye", "jaye", "jayega",
     "karo", "kardo", "krdo", "sikho", "kamao", "sikhke", "karta", "karte", "acchi",
-    "likho", "bakwas", "nikla", "apka", "aapka", "nahi", "nhi", "kya",
+    "likho", "bakwas", "nikla", "apka", "aapka", "nahi", "nhi", "kya", "dobara", "kr", "diya",
 }
 
 ROM_INDIAN_SIBLINGS = {
@@ -217,28 +234,27 @@ def extract_hash_ids(clean_text: str, max_hash_len: int = 128, hash_buckets: int
 
 
 class MultiHeadSelfAttention(nn.Module):
-    def __init__(self, d_model: int, num_heads: int, dropout: float = 0.15):
+    def __init__(self, d_model: int, num_heads: int, dropout: float = 0.12):
         super().__init__()
         self.num_heads = num_heads
         self.head_dim = d_model // num_heads
+        self.dropout = dropout
         self.qkv_proj = nn.Linear(d_model, 3 * d_model)
         self.out_proj = nn.Linear(d_model, d_model)
-        self.drop = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor, pad_mask: torch.Tensor | None = None) -> torch.Tensor:
         B, T, C = x.shape
         qkv = self.qkv_proj(x).view(B, T, 3, self.num_heads, self.head_dim).permute(2, 0, 3, 1, 4)
         q, k, v = qkv.unbind(0)
-        scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)
-        if pad_mask is not None:
-            scores = scores.masked_fill(~pad_mask[:, None, None, :], float("-inf"))
-        weights = self.drop(F.softmax(scores, dim=-1))
-        out = (weights @ v).transpose(1, 2).contiguous().view(B, T, C)
-        return self.out_proj(out)
+        attn_mask = pad_mask[:, None, None, :] if pad_mask is not None else None
+        out = F.scaled_dot_product_attention(
+            q, k, v, attn_mask=attn_mask, dropout_p=self.dropout if self.training else 0.0
+        )
+        return self.out_proj(out.transpose(1, 2).contiguous().view(B, T, C))
 
 
 class TransformerBlock(nn.Module):
-    def __init__(self, d_model: int, num_heads: int, d_ff: int, dropout: float = 0.15):
+    def __init__(self, d_model: int, num_heads: int, d_ff: int, dropout: float = 0.12):
         super().__init__()
         self.norm1 = nn.LayerNorm(d_model)
         self.attn = MultiHeadSelfAttention(d_model, num_heads, dropout)
@@ -258,20 +274,21 @@ class TransformerBlock(nn.Module):
 
 
 class LanguageTransformer(nn.Module):
-    """Phase-invariant Byte Transformer + Deterministic Subword/Bigram Hash Fusion."""
+    """Scaled Phase-Invariant Byte Transformer + 64K-Bucket Subword/Bigram Hash Fusion."""
 
     def __init__(
         self,
         vocab_size: int = 258,
         num_classes: int = 57,
-        max_len: int = 144,
-        d_model: int = 192,
-        num_heads: int = 6,
-        num_layers: int = 3,
-        d_ff: int = 384,
-        dropout: float = 0.15,
-        hash_buckets: int = 24576,
-        hash_dim: int = 80,
+        max_len: int = 128,
+        d_model: int = 256,
+        num_heads: int = 8,
+        num_layers: int = 4,
+        d_ff: int = 512,
+        dropout: float = 0.12,
+        hash_buckets: int = 65536,
+        hash_dim: int = 96,
+        classifier_hidden: int = 320,
     ):
         super().__init__()
         self.pad_id = 0
@@ -297,10 +314,10 @@ class LanguageTransformer(nn.Module):
         fused_dim = d_model * 2 + hash_dim
         self.classifier = nn.Sequential(
             nn.LayerNorm(fused_dim),
-            nn.Linear(fused_dim, 256),
+            nn.Linear(fused_dim, classifier_hidden),
             nn.GELU(),
             nn.Dropout(dropout),
-            nn.Linear(256, num_classes),
+            nn.Linear(classifier_hidden, num_classes),
         )
 
     def forward(self, byte_ids: torch.Tensor, hash_ids: torch.Tensor) -> torch.Tensor:
@@ -350,17 +367,33 @@ class LocalLanguageDetector:
             meta = json.load(f)
         self.id2label: dict[str, str] = meta["id2label"]
         self.label2idx: dict[str, int] = {v: int(k) for k, v in self.id2label.items()}
-        self.max_len: int = int(meta.get("max_len", 144))
+        self.max_len: int = int(meta.get("max_len", 128))
         self.max_hash_len: int = int(meta.get("max_hash_len", 128))
-        self.hash_buckets: int = int(meta.get("hash_buckets", 24576))
+        self.hash_buckets: int = int(meta.get("hash_buckets", 65536))
+        d_model = int(meta.get("d_model", 256))
+        num_heads = int(meta.get("num_heads", 8))
+        num_layers = int(meta.get("num_layers", 4))
+        d_ff = int(meta.get("d_ff", 512))
+        hash_dim = int(meta.get("hash_dim", 96))
+        dropout = float(meta.get("dropout", 0.12))
+        classifier_hidden = int(meta.get("classifier_hidden", 320))
 
         self.model = LanguageTransformer(
             vocab_size=258,
             num_classes=len(self.id2label),
             max_len=self.max_len,
+            d_model=d_model,
+            num_heads=num_heads,
+            num_layers=num_layers,
+            d_ff=d_ff,
+            dropout=dropout,
             hash_buckets=self.hash_buckets,
+            hash_dim=hash_dim,
+            classifier_hidden=classifier_hidden,
         ).to(self.device)
-        state_dict = torch.load(self.weights_path, map_location=self.device, weights_only=True)
+        raw_sd = torch.load(self.weights_path, map_location=self.device, weights_only=True)
+        # Cast stored fp16 weights cleanly back to fp32 so CPU & GPU inference match identically
+        state_dict = {k: (v.float() if torch.is_floating_point(v) else v) for k, v in raw_sd.items()}
         self.model.load_state_dict(state_dict)
         self.model.eval()
 
@@ -420,10 +453,12 @@ class LocalLanguageDetector:
                 return "Urdu", max(ur_prob, 0.70)
 
         # Punjabi vs Hindi on distinct Punjabi vocabulary ("tusi", "pind", "sohna", "vadiya", "veere")
-        if pred_lang in ROM_INDIAN_SIBLINGS and pa_hits >= 1 and ur_hits == 0 and conf_val < 0.75:
+        if pred_lang in ROM_INDIAN_SIBLINGS and pa_hits >= 1 and ur_hits == 0:
             pa_prob = float(probs[self.label2idx["Punjabi"]])
-            if pa_hits >= 2 or "pind" in word_set or "sohna" in word_set or "tusi" in word_set:
-                return "Punjabi", max(pa_prob, 0.70)
+            if (pa_hits >= 2 and ("pind" in word_set or "sohna" in word_set or "tusi" in word_set)) or (
+                conf_val < 0.75 and ("pind" in word_set or "sohna" in word_set or "tusi" in word_set)
+            ):
+                return "Punjabi", max(pa_prob, 0.75)
 
         # Hinglish disambiguation (across Indian siblings AND confusable Latin languages like Javanese/Swahili)
         has_sibling_distinct = (ur_hits + pa_hits + gu_hits + bn_hits + mr_hits + ne_hits) > 0
@@ -432,14 +467,33 @@ class LocalLanguageDetector:
             pred_lang in HINGLISH_CONFUSABLE_CLASSES
             and pred_lang != "Hindi"
             and not has_sibling_distinct
-            and (hi_hits >= 2 or (has_hi_verb and ("ko" in word_set or conf_val < 0.65)))
+            and (
+                hi_hits >= 2
+                or (has_hi_verb and ("ko" in word_set or "di" in word_set or conf_val < 0.65))
+                or ("walay" in word_set and ("bachay" in word_set or "bacho" in word_set or "lagway" in word_set))
+            )
         ):
             hi_prob = float(probs[self.label2idx["Hindi"]])
             return "Hindi", max(hi_prob, min(0.90, 0.55 + 0.08 * max(hi_hits, 2)))
 
         # Protect short/slang ASCII English and English-syntax comments carrying an Indian honorific ("bhai"/"sir")
         collapsed_words = [_collapse_elongations(w) for w in words]
-        en_hits = sum((w in EN_CORE_WORDS or cw in EN_CORE_WORDS) for w, cw in zip(words, collapsed_words))
+        is_laughter_only = all(
+            (
+                re.fullmatch(r"(?:ha+h*|he+h*|oh+)+", w)
+                or re.fullmatch(r"x+d+", w)
+                or re.fullmatch(r"o{4,}[hj]+", w)
+            )
+            and len(w) >= 2
+            for w in words
+        )
+        is_mono_char = all(ch == words[0][0] for w in words for ch in w)
+        if (is_laughter_only or is_mono_char) and pred_lang != "English":
+            return "English", max(float(probs[self.label2idx["English"]]), 0.75)
+
+        bigrams = {f"{words[i]} {words[i + 1]}" for i in range(len(words) - 1)}
+        bigram_hits = sum(bg in EN_PHRASE_BIGRAMS for bg in bigrams)
+        en_hits = sum((w in EN_CORE_WORDS or cw in EN_CORE_WORDS) for w, cw in zip(words, collapsed_words)) + bigram_hits
         if len(words) <= 2 and all((w in SHORT_EN_SINGLETONS or cw in SHORT_EN_SINGLETONS) for w, cw in zip(words, collapsed_words)):
             en_prob = float(probs[self.label2idx["English"]])
             return "English", max(en_prob, 0.80)
@@ -451,7 +505,8 @@ class LocalLanguageDetector:
             is_low_conf_short = len(words) <= 4 and en_hits >= 1 and conf_val < 0.85
             is_strong_en_syntax = en_hits >= 2 and (
                 en_hits >= 3
-                or bool(word_set & {"the", "and", "of", "is", "are", "in", "to", "for", "from", "with", "on", "please", "each", "not", "else"})
+                or bigram_hits >= 1
+                or bool(word_set & {"the", "and", "of", "is", "are", "in", "to", "for", "from", "with", "on", "please", "each", "not", "else", "but"})
             )
             if is_low_conf_short or is_strong_en_syntax:
                 en_prob = float(probs[self.label2idx["English"]])
@@ -487,6 +542,11 @@ class LocalLanguageDetector:
                     allowed_ids = {self.label2idx[lbl] for lbl in allowed if lbl in self.label2idx}
                     for cls_id in range(row_logits.numel()):
                         if cls_id not in allowed_ids:
+                            row_logits[cls_id] = float("-inf")
+                elif ctext.isascii():
+                    for lbl in ONLY_NON_LATIN_CLASSES:
+                        cls_id = self.label2idx.get(lbl)
+                        if cls_id is not None:
                             row_logits[cls_id] = float("-inf")
 
                 probs = torch.softmax(row_logits, dim=-1)

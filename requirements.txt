@@ -10,4 +10,4 @@ vaderSentiment>=3.3.2
 # Optional heavy local backends (not recommended for Streamlit Cloud 1GB free tier):
 # transformers>=4.40.0
 # sentencepiece>=0.2.0
-# Streamlit Cloud environment refresh: hybrid-byte-hash-v2
+# Streamlit Cloud environment refresh: large-887k-9.24M-v3
